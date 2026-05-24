@@ -607,12 +607,22 @@ DWORD ServiceSessionManager::RefreshCurrentLicenseState(
 DWORD ServiceSessionManager::EnsureBasesLoaded(std::wstring* error_message) {
     const AntivirusBasesInfo info = antivirus_engine_.GetBasesInfo();
     if (info.loaded) {
+        if (info.skipped_record_count > 0) {
+            std::wstring ignored_error;
+            TryUpdateAntivirusBases(&ignored_error);
+        }
         error_message->clear();
         return ERROR_SUCCESS;
     }
 
     if (!antivirus_engine_.LoadBasesFromStorage(error_message)) {
         return ERROR_NOT_READY;
+    }
+
+    const AntivirusBasesInfo reloaded_info = antivirus_engine_.GetBasesInfo();
+    if (reloaded_info.skipped_record_count > 0) {
+        std::wstring ignored_error;
+        TryUpdateAntivirusBases(&ignored_error);
     }
 
     error_message->clear();

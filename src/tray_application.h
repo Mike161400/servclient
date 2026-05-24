@@ -22,6 +22,7 @@ private:
     inline static constexpr UINT_PTR kCommandLogout = 1006;
     inline static constexpr UINT_PTR kCommandScanFile = 1007;
     inline static constexpr UINT_PTR kCommandScanFolder = 1008;
+    inline static constexpr UINT_PTR kCommandScanAllDrives = 1009;
     inline static constexpr UINT_PTR kStateRefreshTimerId = 2001;
     inline static constexpr wchar_t kWindowClassName[] = L"InfoGuardTrayAppWindow";
 
@@ -44,6 +45,7 @@ private:
     void HandleActivateCommand();
     void HandleScanFileCommand();
     void HandleScanFolderCommand();
+    void HandleScanAllDrivesCommand();
     void HandleExitCommand();
     void RequestExit();
     LRESULT HandleMessage(UINT message, WPARAM w_param, LPARAM l_param);
@@ -62,6 +64,7 @@ private:
     HWND activate_button_ = nullptr;
     HWND scan_file_button_ = nullptr;
     HWND scan_folder_button_ = nullptr;
+    HWND scan_all_drives_button_ = nullptr;
     HICON icon_ = nullptr;
     UINT taskbar_created_message_ = 0;
     bool start_hidden_ = false;

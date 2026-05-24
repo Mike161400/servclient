@@ -6,6 +6,8 @@
 #include <windows.h>
 
 #include <array>
+#include <sstream>
+#include <string>
 
 namespace {
 
@@ -19,6 +21,7 @@ constexpr wchar_t kLogoutButtonText[] = L"Sign Out";
 constexpr wchar_t kActivateButtonText[] = L"Activate";
 constexpr wchar_t kScanFileButtonText[] = L"Scan File";
 constexpr wchar_t kScanFolderButtonText[] = L"Scan Folder";
+constexpr wchar_t kScanAllDrivesButtonText[] = L"Scan All Drives";
 
 void ApplyDefaultGuiFont(HWND control) {
     if (control != nullptr) {
@@ -123,7 +126,7 @@ bool TrayApplication::CreateMainWindow() {
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     window_class.hIcon = icon_;
     window_class.hIconSm = icon_;
-    window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    window_class.hbrBackground = CreateSolidBrush(RGB(200, 200, 200));
 
     if (RegisterClassExW(&window_class) == 0) {
         return false;
@@ -331,6 +334,20 @@ void TrayApplication::CreateControls() {
         instance_,
         nullptr);
 
+    scan_all_drives_button_ = CreateWindowExW(
+        0,
+        L"BUTTON",
+        kScanAllDrivesButtonText,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        320,
+        382,
+        260,
+        28,
+        window_,
+        reinterpret_cast<HMENU>(kCommandScanAllDrives),
+        instance_,
+        nullptr);
+
     ApplyDefaultGuiFont(status_label_);
     ApplyDefaultGuiFont(username_label_);
     ApplyDefaultGuiFont(username_edit_);
@@ -343,6 +360,7 @@ void TrayApplication::CreateControls() {
     ApplyDefaultGuiFont(activate_button_);
     ApplyDefaultGuiFont(scan_file_button_);
     ApplyDefaultGuiFont(scan_folder_button_);
+    ApplyDefaultGuiFont(scan_all_drives_button_);
 }
 
 bool TrayApplication::AddTrayIcon() {
@@ -457,8 +475,10 @@ void TrayApplication::UpdateControlVisibility() const {
     ShowWindow(activate_button_, show_activation_controls ? SW_SHOW : SW_HIDE);
     ShowWindow(scan_file_button_, show_scan_controls ? SW_SHOW : SW_HIDE);
     ShowWindow(scan_folder_button_, show_scan_controls ? SW_SHOW : SW_HIDE);
+    ShowWindow(scan_all_drives_button_, show_scan_controls ? SW_SHOW : SW_HIDE);
     EnableWindow(scan_file_button_, antivirus_enabled ? TRUE : FALSE);
     EnableWindow(scan_folder_button_, antivirus_enabled ? TRUE : FALSE);
+    EnableWindow(scan_all_drives_button_, antivirus_enabled ? TRUE : FALSE);
 }
 
 void TrayApplication::LayoutControls(const int width, const int height) const {
@@ -484,6 +504,7 @@ void TrayApplication::LayoutControls(const int width, const int height) const {
     MoveWindow(scan_file_button_, 320, lower_top + 84, 120, 28, TRUE);
     MoveWindow(scan_folder_button_, 456, lower_top + 84, 120, 28, TRUE);
     MoveWindow(activate_button_, 320, lower_top + 122, 120, 30, TRUE);
+    MoveWindow(scan_all_drives_button_, 320, lower_top + 122, 260, 28, TRUE);
 }
 
 void TrayApplication::HandleLoginCommand() {
@@ -557,6 +578,64 @@ void TrayApplication::HandleScanFileCommand() {
         result.scan.summary.c_str(),
         result.scan.malicious ? L"Threat Detected" : L"File Scan Complete",
         MB_OK | (result.scan.malicious ? MB_ICONWARNING : MB_ICONINFORMATION));
+}
+
+void TrayApplication::HandleScanAllDrivesCommand() {
+    const int confirm = MessageBoxW(
+        window_,
+        L"This will scan all fixed (non-removable) drives on the system.\nThis may take a long time. Continue?",
+        L"Scan All Drives",
+        MB_ICONQUESTION | MB_YESNO);
+    if (confirm != IDYES) {
+        return;
+    }
+
+    unsigned long long total_scanned = 0;
+    unsigned long long total_infected = 0;
+    std::wstring first_threat_name;
+    std::wstring first_threat_path;
+
+    const DWORD drives = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(drives & (1u << i))) {
+            continue;
+        }
+
+        wchar_t root[] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', L'\0'};
+        if (GetDriveTypeW(root) != DRIVE_FIXED) {
+            continue;
+        }
+
+        const ScanQueryResult result = license_service_.ScanDirectory(root);
+        if (result.status != RpcCallStatus::Success) {
+            continue;
+        }
+
+        total_scanned += result.scan.scanned_object_count;
+        total_infected += result.scan.infected_object_count;
+
+        if (!result.scan.detected_threat_name.empty() && first_threat_name.empty()) {
+            first_threat_name = result.scan.detected_threat_name;
+            first_threat_path = result.scan.detected_path;
+        }
+    }
+
+    std::wostringstream summary;
+    summary << L"All fixed drives scan complete.\r\n"
+            << L"Files scanned: " << total_scanned << L"\r\n"
+            << L"Infected files: " << total_infected;
+    if (!first_threat_name.empty()) {
+        summary << L"\r\n\r\nFirst detected threat: " << first_threat_name
+                << L"\r\nPath: " << first_threat_path;
+    }
+
+    last_scan_summary_ = summary.str();
+    UpdateStatusText();
+    MessageBoxW(
+        window_,
+        summary.str().c_str(),
+        total_infected > 0 ? L"Threats Detected" : L"Scan Complete",
+        MB_OK | (total_infected > 0 ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
 void TrayApplication::HandleScanFolderCommand() {
@@ -659,6 +738,10 @@ LRESULT TrayApplication::HandleMessage(UINT message, WPARAM w_param, LPARAM l_pa
 
         case kCommandScanFolder:
             HandleScanFolderCommand();
+            return 0;
+
+        case kCommandScanAllDrives:
+            HandleScanAllDrivesCommand();
             return 0;
 
         default:
